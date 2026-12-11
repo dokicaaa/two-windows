@@ -449,8 +449,8 @@ let tk = timeKey();
 let P = PALS[tk];
 const st = {
   basket: { state: 'home', t: 0, timer: .3, dur: 2, item: null, queued: false },
-  hugs: [], parts: [],
-  happy: 0, wave: 0, hugPose: 0,
+  hug: null, hugQueued: false, teddyOff: 0, parts: [],
+  happy: 0, wave: 0,
   herBlink: 0, herNext: 2.2, youBlink: 0, youNext: 3.4,
   lamp: P.lit, firstArrival: true, cardOpen: false,
 };
@@ -577,11 +577,13 @@ function drawYourBuilding() {
     b.globalAlpha = .18; circle(125, 60, 16, '#fff1c4'); b.globalAlpha = 1;
   }
 
-  // you
-  const yx = 115, yy = 63;
-  spr(YOU, YOU_PAL, yx, yy);
-  if (st.youBlink > 0) { rect(yx + 7, yy + 6, 1, 1, YOU_PAL.S); rect(yx + 12, yy + 6, 1, 1, YOU_PAL.S); }
-  if (st.hugPose > 0 || st.happy > 0) rect(yx + 8, yy + 9, 4, 1, YOU_PAL.M);
+  // you, unless you've gone over to give her a hug
+  const hi = hugInfo();
+  if (hi.mode === 'window') {
+    b.save(); b.beginPath(); b.rect(106, 50, 39, 34); b.clip();
+    drawJakov(115 + hi.dx, 63 + (hi.dx > 0 ? bob() : 0), st.happy > 0);
+    b.restore();
+  }
 
   // sill
   rect(101, 84, 49, 4, P.frame);
@@ -589,13 +591,8 @@ function drawYourBuilding() {
 
   // arms
   const K = YOU_PAL.K, S = YOU_PAL.S;
-  if (st.hugPose > 0) {
-    const w = Math.round(Math.sin(T * 12));
-    for (let i = 0; i < 10; i++) {
-      rect(114 - (i >> 1), 80 - i, 3, 1, K);
-      rect(133 + (i >> 1), 80 - i, 3, 1, K);
-    }
-    rect(108 + w, 67, 4, 4, S); rect(138 - w, 67, 4, 4, S);
+  if (hi.mode !== 'window' || hi.dx > 0) {
+    // away or walking: no hands on the sill
   } else if (st.wave > 0) {
     const w = Math.round(Math.sin(T * 14) * 1.5);
     rect(118, 82, 3, 3, S);
@@ -645,6 +642,15 @@ function drawHerRoom() {
   rect(55, 187, 50, 1, '#fff7f0'); rect(54, 188, 52, 18, '#fff7f0');
   rect(54, 203, 52, 3, '#eadfd5');
 
+  // Jakov visiting: walks in from behind the right curtain, cuddles up, walks back out
+  const hv = hugInfo();
+  const inRoom = hv.mode === 'room' || hv.mode === 'hug';
+  if (inRoom) {
+    const jy = 188 + (hv.walk ? bob() : 0);
+    drawJakov(hv.x, jy, true);
+    rect(hv.x, jy + 21, 20, 8, YOU_PAL.K);
+  }
+
   // her
   const hx = 68, hy = 186;
   spr(HER, HER_PAL, hx, hy);
@@ -663,6 +669,11 @@ function drawHerRoom() {
   [[13, 10], [14, 10], [15, 11], [16, 11], [17, 12]].forEach(([x, y]) => rect(hx + x, hy + y + tb, 1, 1, '#f4f6fa'));
   [[13, 11], [14, 11], [15, 12], [16, 12], [17, 13]].forEach(([x, y]) => rect(hx + x, hy + y + tb, 1, 1, '#aeb6c2'));
   rect(hx + 18, hy + 12 + tb, 1, 2, '#e33b4a');
+  // his arm around her
+  if (hv.mode === 'hug') {
+    rect(71, 201, hv.x - 70, 2, YOU_PAL.k);
+    rect(69, 199, 3, 3, YOU_PAL.S);
+  }
 
   // blanket with little hearts
   rect(34, 206, 92, 28, '#b8a2e3');
@@ -677,7 +688,7 @@ function drawHerRoom() {
   const wig = st.pongoWig > 0 ? Math.round(Math.sin(T * 30)) : 0;
   spr(PONGO, PONGO_PAL, 55 + wig, 195);
   const tw = st.teddyWig > 0 ? Math.round(Math.sin(T * 30)) : 0;
-  spr(TEDDY, TEDDY_PAL, 95 + tw, 195);
+  spr(TEDDY, TEDDY_PAL, 95 + Math.round(st.teddyOff) + tw, 195);
 
   // left nightstand with fih
   rect(18, 214, 17, 20, '#9c6b45'); rect(18, 214, 17, 2, '#b98257');
@@ -781,11 +792,30 @@ function drawBasket() {
     rect(bx + 12, by - 1, 1, 1, '#fff6a8'); rect(bx - 2, by + 1, 1, 1, '#fff6a8');
   }
 }
+// Hug visit timeline, in seconds since the hug button was pressed
+const HUG = { out: .9, ride: 2.1, walkIn: 3.0, hug: 5.4, walkOut: 6.2, end: 7.0 };
+function hugInfo() {
+  if (!st.hug) return { mode: 'window', dx: 0 };
+  const t = st.hug.t;
+  if (t < HUG.out) return { mode: 'window', dx: Math.round(ease(t / HUG.out) * 34) };
+  if (t < HUG.ride) return { mode: 'travel', e: (t - HUG.out) / (HUG.ride - HUG.out) };
+  if (t < HUG.walkIn) return { mode: 'room', walk: true, x: Math.round(150 - 64 * ease((t - HUG.ride) / (HUG.walkIn - HUG.ride))) };
+  if (t < HUG.hug) return { mode: 'hug', x: 86 - (Math.sin((t - HUG.walkIn) * 6) > 0 ? 1 : 0) };
+  if (t < HUG.walkOut) return { mode: 'room', walk: true, x: Math.round(86 + 64 * ease((t - HUG.hug) / (HUG.walkOut - HUG.hug))) };
+  if (t < HUG.end) return { mode: 'window', dx: Math.round((1 - ease((t - HUG.walkOut) / (HUG.end - HUG.walkOut))) * 34) };
+  return { mode: 'window', dx: 0 };
+}
+const bob = () => Math.floor(T * 8) % 2;
+function drawJakov(x, y, grin) {
+  spr(YOU, YOU_PAL, x, y);
+  if (st.youBlink > 0) { rect(x + 7, y + 6, 1, 1, YOU_PAL.S); rect(x + 12, y + 6, 1, 1, YOU_PAL.S); }
+  if (grin) rect(x + 8, y + 9, 4, 1, YOU_PAL.M);
+}
 function drawHugs() {
-  for (const h of st.hugs) {
-    const [x, y] = strPt(ease(Math.min(1, h.t / 2)));
-    spr(HEART_B, HEART_PAL, Math.round(x) - 3, Math.round(y) - 7);
-  }
+  const hi = hugInfo();
+  if (hi.mode !== 'travel') return;
+  const [x, y] = strPt(ease(hi.e));
+  spr(HEART_B, HEART_PAL, Math.round(x) - 3, Math.round(y) - 7);
 }
 function drawParts() {
   for (const p of st.parts) {
@@ -902,9 +932,11 @@ function closeCard() {
   updateButtons();
 }
 function sendHug() {
-  st.hugs.push({ t: 0 });
-  st.hugPose = 2.3;
   hugCount++; store.set('tw.hugs', hugCount);
+  if (!st.hug) { st.hug = { t: 0 }; return; }
+  const t = st.hug.t;
+  if (t >= HUG.walkIn && t < HUG.hug) st.hug.t = HUG.walkIn - .001; // already hugging: hug longer
+  else if (t >= HUG.hug) st.hugQueued = true;                         // on his way back: come again
 }
 const HUG_MSG = n => [`Hug #${n} delivered.`, 'Biggest hug', `Hug #${n}. Squeeze.`, 'Hug delivered. Forehead kissed.'][n % 4];
 
@@ -940,7 +972,8 @@ view.addEventListener('pointerup', e => {
   const [bx, by] = strPt(ease(bk.t));
   if (bk.state === 'arrived' && inBox(x, y, bx - 8, by - 6, bx + 8, by + 12)) return openCard();
   if (inBox(x, y, 53, 193, 66, 208)) { st.pongoWig = .5; return say('pongo'); }
-  if (inBox(x, y, 93, 193, 106, 208)) { st.teddyWig = .5; return say('teddy'); }
+  const tox = Math.round(st.teddyOff);
+  if (inBox(x, y, 93 + tox, 193, 106 + tox, 208)) { st.teddyWig = .5; return say('teddy'); }
   if (inBox(x, y, 18, 197, 35, 214)) {
     for (let i = 0; i < 4; i++) st.parts.push({ x: 24 + Math.random() * 5, y: 209, vx: 0, vy: -6 - Math.random() * 4, life: .9, kind: 'dot', c: '#e9f8ff' });
     return say('fih');
@@ -951,7 +984,7 @@ view.addEventListener('pointerup', e => {
     return toast(st.lamp ? 'Lamp on. Cozy.' : 'Lamp off. Sleepy time.');
   }
   if (inBox(x, y, 68, 184, 92, 206)) { st.happy = 2; burst(80, 190, 5, 'heart'); return say('her'); }
-  if (inBox(x, y, 106, 50, 145, 86)) { st.wave = 1.6; return say('you'); }
+  if (!st.hug && inBox(x, y, 106, 50, 145, 86)) { st.wave = 1.6; return say('you'); }
 });
 
 function update(dt) {
@@ -970,21 +1003,25 @@ function update(dt) {
       updateButtons();
     }
   }
-  for (const h of st.hugs) h.t += dt;
-  const arrived = st.hugs.filter(h => h.t >= 2);
-  if (arrived.length) {
-    st.hugs = st.hugs.filter(h => h.t < 2);
-    burst(80, 192, 10, 'heart');
-    st.happy = 3;
-    toast(HUG_MSG(hugCount));
+  if (st.hug) {
+    const p = st.hug.t;
+    const t = (st.hug.t += dt);
+    if (p < HUG.walkIn && t >= HUG.walkIn) { burst(86, 190, 10, 'heart'); toast(HUG_MSG(hugCount)); }
+    if (t >= HUG.walkIn && t < HUG.hug) {
+      st.happy = Math.max(st.happy, .3);
+      if (Math.floor(p / .45) !== Math.floor(t / .45)) burst(87, 186, 1, 'heart');
+    }
+    if (t >= HUG.end) { st.hug = st.hugQueued ? { t: 0 } : null; st.hugQueued = false; }
   }
+  const hm = hugInfo().mode;
+  const teddyTarget = (hm === 'room' || hm === 'hug') ? 14 : 0;
+  st.teddyOff += Math.max(-dt * 40, Math.min(dt * 40, teddyTarget - st.teddyOff));
   for (const p of st.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .96; p.life -= dt; }
   st.parts = st.parts.filter(p => p.life > 0);
   for (const c of clouds) { c.x += c.sp * dt; if (c.x > W + 10) c.x = -40; }
 
   st.happy = Math.max(0, st.happy - dt);
   st.wave = Math.max(0, st.wave - dt);
-  st.hugPose = Math.max(0, st.hugPose - dt);
   st.pongoWig = Math.max(0, (st.pongoWig || 0) - dt);
   st.teddyWig = Math.max(0, (st.teddyWig || 0) - dt);
   st.herNext -= dt; st.youNext -= dt;
